@@ -1,0 +1,11 @@
+ipykernel
+pandas
+matplotlib
+scikit-learn
+streamlit
+tensorflow
+Pillow
+seaborn
+requests
+statsmodels
+plotly
