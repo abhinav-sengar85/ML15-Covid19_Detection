@@ -41,9 +41,19 @@ if model is not None:
 
         if not is_valid_xray:
             st.warning("⚠️ The uploaded image appears to be a color photo. Please upload a valid grayscale Chest X-ray image.")
-            st.image(image, caption='Uploaded Image (Warning: Might not be a valid X-ray)', use_column_width=True)
+            st.image(
+                image,
+                caption='Uploaded Image (Warning: Might not be a valid X-ray)',
+                alt='Uploaded image that may not be a chest X-ray',
+                width="stretch",
+            )
         else:
-            st.image(image, caption='Uploaded Chest X-Ray', use_column_width=True)
+            st.image(
+                image,
+                caption='Uploaded Chest X-Ray',
+                alt='Uploaded chest X-ray',
+                width="stretch",
+            )
             st.write("Classifying...")
             
             # Preprocess the image
@@ -57,7 +67,11 @@ if model is not None:
             predictions = model.predict(img_array)
             
             # Handle metadata mapping if classes exist
-            classes = metadata.get('classes', None) if metadata else None
+            classes = (
+                metadata.get('class_labels', metadata.get('classes'))
+                if metadata
+                else None
+            )
             
             if classes:
                 class_idx = np.argmax(predictions[0])
