@@ -2,86 +2,87 @@ import streamlit as st
 import tensorflow as tf
 import numpy as np
 import pickle
+import os
 from PIL import Image
 
-st.set_page_config(page_title="Chest X-Ray Classifier", layout="centered")
+# Set page layout and aesthetics
+st.set_page_config(page_title="COVID-19 Diagnostic Assistant", page_icon="🩺", layout="centered")
 
-st.title("⚕️ Chest X-Ray Classification")
-st.write("Upload a chest X-ray image to get a prediction from the trained VGG model.")
+st.title("🩺 COVID-19 & Pulmonary Disease Diagnostic Tool")
+st.markdown("""
+Upload a chest X-ray image (JPG, JPEG, or PNG) to get immediate visual diagnostic analysis
+from our optimized **VGG16 Transfer Learning model**.
+""")
 
+# Define the resource paths based on saved streamlit assets
+MODEL_PATH = 'streamlit_assets/best_vgg_model.keras'
+METADATA_PATH = 'streamlit_assets/vgg_metadata.pkl'
+
+# Load resources securely using Streamlit's caching
 @st.cache_resource
-def load_resources():
-    try:
-        model = tf.keras.models.load_model('best_vgg_model.keras', compile=False)
-        with open('vgg_metadata.pkl', 'rb') as f:
-            metadata = pickle.load(f)
-        return model, metadata
-    except Exception as e:
-        st.error(f"Error loading model or metadata: {e}")
+def load_model_and_metadata():
+    if not os.path.exists(MODEL_PATH) or not os.path.exists(METADATA_PATH):
         return None, None
 
-model, metadata = load_resources()
+    # Load the Keras sequential model
+    model = tf.keras.models.load_model(MODEL_PATH)
 
-if model is not None:
-    uploaded_file = st.file_uploader("Choose an X-ray image...", type=["jpg", "jpeg", "png"])
+    # Load configuration dictionary
+    with open(METADATA_PATH, 'rb') as f:
+        metadata = pickle.load(f)
+
+    return model, metadata
+
+try:
+    model, metadata = load_model_and_metadata()
+except Exception as e:
+    st.error(f"Failed to load assets: {e}")
+    model, metadata = None, None
+
+if model is None or metadata is None:
+    st.error("🚨 Required diagnostic assets are missing! Please check that `streamlit_assets/` exists and contains your trained model and metadata.")
+else:
+    st.success(f"🎯 Loaded Model: {metadata['model_architecture']} successfully!")
+
+    # Handle user image uploading
+    uploaded_file = st.file_uploader("Upload Chest X-ray Image", type=['png', 'jpg', 'jpeg'])
+
     if uploaded_file is not None:
-        image = Image.open(uploaded_file)
-        
-        # --- Image Validation for Chest X-Ray (Grayscale detection) ---
-        img_np = np.array(image)
-        is_valid_xray = True
-        
-        # Check if the image is grayscale or close to grayscale
-        if len(img_np.shape) == 3 and img_np.shape[2] >= 3:
-            r, g, b = img_np[:,:,0], img_np[:,:,1], img_np[:,:,2]
-            channel_diff = np.mean(np.abs(r - g)) + np.mean(np.abs(g - b)) + np.mean(np.abs(r - b))
-            # Check if color variation is high
-            if channel_diff > 20:
-                is_valid_xray = False
+        # Open image
+        image = Image.open(uploaded_file).convert('RGB')
+        st.image(image, caption='Uploaded Radiograph', use_container_width=True)
 
-        if not is_valid_xray:
-            st.warning("⚠️ The uploaded image appears to be a color photo. Please upload a valid grayscale Chest X-ray image.")
-            st.image(
-                image,
-                caption='Uploaded Image (Warning: Might not be a valid X-ray)',
-                alt='Uploaded image that may not be a chest X-ray',
-                width="stretch",
-            )
-        else:
-            st.image(
-                image,
-                caption='Uploaded Chest X-Ray',
-                alt='Uploaded chest X-ray',
-                width="stretch",
-            )
-            st.write("Classifying...")
-            
-            # Preprocess the image
-            img = image.resize((224, 224))
-            if img.mode != 'RGB':
-                img = img.convert('RGB')
-            img_array = np.array(img) / 255.0
-            img_array = np.expand_dims(img_array, axis=0)
-            
-            # Prediction
-            predictions = model.predict(img_array)
-            
-            # Handle metadata mapping if classes exist
-            classes = (
-                metadata.get('class_labels', metadata.get('classes'))
-                if metadata
-                else None
-            )
-            
-            if classes:
-                class_idx = np.argmax(predictions[0])
-                confidence = predictions[0][class_idx] * 100
-                predicted_class = classes[class_idx]
-                st.success(f"**Prediction:** {predicted_class} ({confidence:.2f}% confidence)")
-            else:
-                # Fallback for binary or simple outputs
-                prob = predictions[0][0]
-                if prob > 0.5:
-                    st.success(f"**Result:** Positive ({prob*100:.2f}% probability)")
+        # Preprocess using parameters stored in pickle metadata
+        with st.spinner('Preparing image and extracting diagnostic parameters...'):
+            target_size = tuple(metadata['target_image_size'])
+            image_resized = image.resize(target_size)
+            img_array = np.array(image_resized, dtype=np.float32)
+
+            # Apply normalization scaling factor safely
+            img_array *= metadata['normalization_scale']
+            img_batch = np.expand_dims(img_array, axis=0)
+
+        # Run Model Inference
+        if st.button('Generate Diagnostic Report', type='primary'):
+            with st.spinner('Analyzing patterns with convolutional filters...'):
+                predictions = model.predict(img_batch)[0]
+                predicted_idx = np.argmax(predictions)
+                predicted_class = metadata['class_labels'][predicted_idx]
+                confidence = predictions[predicted_idx] * 100
+
+                # Render diagnostic output dynamically
+                st.markdown("--- ")
+                st.subheader("📊 Model Analysis Outcome")
+
+                if predicted_class == 'Covid':
+                    st.error(f"⚠️ Classification Alert: **{predicted_class}** detected with {confidence:.2f}% confidence.")
+                elif predicted_class == 'Viral Pneumonia':
+                    st.warning(f"⚠️ Classification Alert: **{predicted_class}** detected with {confidence:.2f}% confidence.")
                 else:
-                    st.success(f"**Result:** Negative ({(1-prob)*100:.2f}% probability)")
+                    st.success(f"✅ Classification Result: **{predicted_class}** lung structures observed with {confidence:.2f}% confidence.")
+
+                # Progress bars displaying class-by-class probabilistic breakdown
+                st.write("**Diagnostic Probabilities:**")
+                for label, prob in zip(metadata['class_labels'], predictions):
+                    st.write(f"{label}: {prob * 100:.2f}%")
+                    st.progress(float(prob))
